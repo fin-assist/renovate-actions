@@ -285,7 +285,7 @@ class NativeStatusBoundaryTests(unittest.TestCase):
 class ComposeTargetBaselineBoundaryTests(unittest.TestCase):
     def test_different_selected_release_stack_cannot_replace_generated_baseline(self):
         from renovate_policy_data import COMPOSE_PACKAGES
-        api=GitHub('credential','fin-assist/android');writes=[]
+        api=GitHub('credential','plainfin-mobile/android');writes=[]
         target={'packageRules':[{'groupName':'androidx compose stack','separateMajorMinor':False,'matchPackageNames':COMPOSE_PACKAGES+['androidx.navigation3:**']}]}
         def get(path):
             if path.startswith('branches/'):return {'commit':{'sha':'release-sha'}}
@@ -299,7 +299,7 @@ class ComposeTargetBaselineBoundaryTests(unittest.TestCase):
         from renovate_policy import compose_stack_rule
         import renovate_policy_data
         rule=compose_stack_rule(123)
-        api=GitHub('credential','fin-assist/android')
+        api=GitHub('credential','plainfin-mobile/android')
         saved={'baseBranchPatterns':['main'],'packageRules':[rule]}
         api.get=lambda path:{'sha':'saved-sha','content':base64.b64encode(json.dumps(saved).encode()).decode()}
         with patch.object(renovate_policy_data,'COMPOSE_PACKAGES',renovate_policy_data.COMPOSE_PACKAGES+['androidx.navigation3:**']):
@@ -314,7 +314,7 @@ class ComposeBaselineAcceptanceTests(unittest.TestCase):
             for groups,allowed in [([stack],True),([],False),([stack,stack],False),
                                    ([{**stack,'separateMajorMinor':True}],False),
                                    ([{k:v for k,v in stack.items() if k!='separateMajorMinor'}],False)]:
-                target={'packageRules':groups};api=GitHub('credential','fin-assist/android');writes=[]
+                target={'packageRules':groups};api=GitHub('credential','plainfin-mobile/android');writes=[]
                 def get(path):
                     if path.startswith('branches/'):return {'commit':{'sha':'selected-sha'}}
                     if path=='contents/renovate-base.json?ref=selected-sha':return {'content':base64.b64encode(json.dumps(target).encode()).decode()}

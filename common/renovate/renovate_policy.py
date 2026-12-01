@@ -21,6 +21,7 @@ from renovate_policy_data import (COMPOSE_PACKAGES, NO_DIGEST, HAS_DIGEST,
 
 BOT_ID = 29139614
 BOT = 'renovate[bot]'
+ANDROID_REPOSITORY = 'plainfin-mobile/android'
 POLICY_BRANCH = 'renovate-policy'
 TARGET_BRANCH = 'main'
 MARKER = '<!-- fin211-state '
@@ -256,7 +257,7 @@ class GitHub:
             raise
         baseline = base64.b64decode(source['content'])
         value = json.loads(baseline)  # Never execute target JSON.
-        if self.repo == 'fin-assist/android':
+        if self.repo == ANDROID_REPOSITORY:
             stack = [rule for rule in value.get('packageRules', []) if rule.get('groupName') == 'androidx compose stack']
             members = stack[0].get('matchPackageNames') if len(stack) == 1 else None
             if (len(stack) != 1 or not isinstance(members, list)
@@ -402,7 +403,7 @@ class GitHub:
         return pr
 
     def android_stack_changed(self, pr):
-        if self.repo != 'fin-assist/android':
+        if self.repo != ANDROID_REPOSITORY:
             return False
         files = self.pages(f"pulls/{pr['number']}/files")
         for item in files:
@@ -726,7 +727,7 @@ def reconcile_pr(api, config, base, candidate, trigger):
             api.request('PATCH', f"issues/comments/{claim['id']}", {'body': body + '\nЗапрос повтора завершился ошибкой API; claim сохранён, чтобы не запускать дубликаты. Владелец: проверьте Actions run и при необходимости вручную выберите Re-run failed jobs. Следующая завершённая попытка будет оценена автоматически.'})
             raise
     elif decision['action'] == 'close' and api.fresh(number, sha, base, runs):
-        stack_failed = api.repo == 'fin-assist/android' and any(compose_stack_member(item) for item in items)
+        stack_failed = api.repo == ANDROID_REPOSITORY and any(compose_stack_member(item) for item in items)
         ordinary_items = [item for item in items if not (stack_failed and compose_stack_member(item))]
         recovery = recovery_rules(ordinary_items, number)
         new_rules = quarantine_rules(ordinary_items, number)

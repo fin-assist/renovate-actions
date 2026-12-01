@@ -102,7 +102,7 @@ class WorkflowGateTests(unittest.TestCase):
                 case _:
                     self.fail(f'Unsupported gate expression: {ast.dump(node)}')
 
-        repo = 'fin-assist/android'
+        repo = 'plainfin-mobile/android'
         valid = {'event': 'pull_request', 'actor': {'id': 29139614},
                  'triggering_actor': {'id': 42}, 'head_repository': {'full_name': repo}}
         cases = [

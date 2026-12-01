@@ -508,7 +508,7 @@ class AndroidCatalogAdapterTests(unittest.TestCase):
     def test_versions_only_catalog_changes_block_androidx_and_compose_without_metadata(self):
         class AndroidFake(Fake):
             def __init__(self,module,stack_changed,other_changed):
-                super().__init__();self.repo='fin-assist/android';self.pr['head']['repo']['full_name']=self.repo
+                super().__init__();self.repo='plainfin-mobile/android';self.pr['head']['repo']['full_name']=self.repo
                 self.module=module;self.stack_changed=stack_changed;self.other_changed=other_changed;self.catalog_reads=[]
             def pages(self,path,key=None):
                 if path=='pulls/1/files':return [{'filename':'gradle/libs.versions.toml','patch':'@@ -1,2 +1,2 @@\n-stack="1.0"\n+stack="2.0"'}]
@@ -553,7 +553,7 @@ class ComposeCompilerCatalogTests(unittest.TestCase):
     def test_kotlin_version_bump_through_plugin_alias_blocks_merge(self):
         class PluginFake(Fake):
             def __init__(self):
-                super().__init__();self.repo='fin-assist/android';self.pr['head']['repo']['full_name']=self.repo
+                super().__init__();self.repo='plainfin-mobile/android';self.pr['head']['repo']['full_name']=self.repo
             def pages(self,path,key=None):
                 if path=='pulls/1/files':return [{'filename':'gradle/libs.versions.toml'}]
                 return super().pages(path,key)
@@ -569,7 +569,7 @@ class ComposeCompilerCatalogTests(unittest.TestCase):
     def test_catalog_string_libraries_and_group_name_form_are_safe(self):
         class CatalogFake(Fake):
             def __init__(self,definition):
-                super().__init__();self.repo='fin-assist/android';self.definition=definition
+                super().__init__();self.repo='plainfin-mobile/android';self.definition=definition
             def pages(self,path,key=None):return [{'filename':'gradle/libs.versions.toml'}]
             def get(self,path):
                 version='2.0' if path.endswith('abc') else '1.0'
@@ -582,7 +582,7 @@ class ComposeCompilerCatalogTests(unittest.TestCase):
 
 class ComposeStackCloseTests(unittest.TestCase):
     def test_red_stack_is_retried_and_closed_with_one_preserved_group_gate(self):
-        api=Fake();api.repo='fin-assist/android';api.pr['head']['repo']['full_name']=api.repo
+        api=Fake();api.repo='plainfin-mobile/android';api.pr['head']['repo']['full_name']=api.repo
         items=[{'depName':'androidx.compose:compose-bom','newValue':'2026.10','datasource':'maven'},
                {'depName':'androidx.activity:activity-compose','newValue':'1.10.0','datasource':'maven'}]
         api.message=UPDATES+base64.b64encode(json.dumps(items).encode()).decode()+' -->'
@@ -742,7 +742,7 @@ class SuccessiveQuarantineTests(unittest.TestCase):
             ('fin-assist/x', 'test-module', 'Update dependency', alert_ref, False),
             ('fin-assist/x', 'test-module', 'Update dependency [SECURITY]', 'renovate/weekly-dependencies', False),
             ('fin-assist/x', 'test-module', 'Update dependency [SECURITY]', alert_ref, True),
-            ('fin-assist/android', 'androidx.core:core', 'fix(deps): update dependency [security]', alert_ref, True),
+            ('plainfin-mobile/android', 'androidx.core:core', 'fix(deps): update dependency [security]', alert_ref, True),
         ]
         for repo, name, subject, ref, security in cases:
             with self.subTest(repo=repo, subject=subject, ref=ref):
@@ -762,7 +762,7 @@ class SuccessiveQuarantineTests(unittest.TestCase):
                 rules = validate_policy(api.policy)['packageRules']
                 blocks = [rule for rule in rules if rule['description'] == SECURITY_QUARANTINE_DESCRIPTION]
                 self.assertEqual([rule['matchPackageNames'] for rule in blocks], [[name]] if security else [])
-                if repo == 'fin-assist/android':
+                if repo == 'plainfin-mobile/android':
                     descriptions = [rule['description'] for rule in rules]
                     self.assertIn(COMPOSE_DESCRIPTION, descriptions)
                     self.assertNotIn(QUARANTINE_DESCRIPTION, descriptions)
