@@ -14,7 +14,7 @@ def consumer_root():
 def consumer_repository():
     config = json.loads((consumer_root() / 'renovate.json').read_text())
     for value in config.get('extends', []):
-        match = re.fullmatch(r'local>(fin-assist/[a-z0-9-]+):base#renovate-policy', value)
+        match = re.fullmatch(r'local>(fin-assist/[a-z0-9-]+|plainfin-mobile/android):base#renovate-policy', value)
         if match:
             return match[1]
     raise ValueError('Consumer must retain its own reviewed baseline preset')

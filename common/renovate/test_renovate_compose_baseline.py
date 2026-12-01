@@ -6,7 +6,7 @@ import unittest
 from renovate_policy import compose_stack_rule
 from renovate_policy_data import COMPOSE_PACKAGES, validate_policy
 
-@unittest.skipUnless(consumer_repository() == 'fin-assist/android', 'Android baseline only')
+@unittest.skipUnless(consumer_repository() == 'plainfin-mobile/android', 'Android baseline only')
 class ComposeBaselineTests(unittest.TestCase):
     def test_generated_stack_covers_the_reviewed_baseline_matchers(self):
         baseline=json.loads((consumer_root()/'renovate-base.json').read_text())
@@ -19,13 +19,13 @@ class ComposeBaselineTests(unittest.TestCase):
         validate_policy({'baseBranchPatterns':['main'],'packageRules':[rule]})
 
 
-@unittest.skipUnless(consumer_repository() == 'fin-assist/android', 'Android baseline only')
+@unittest.skipUnless(consumer_repository() == 'plainfin-mobile/android', 'Android baseline only')
 class ActualComposeBaselineSyncTests(unittest.TestCase):
     def test_reviewed_android_file_is_accepted_and_copied_to_generated_base(self):
         import base64
         from renovate_policy import GitHub
         baseline=(consumer_root()/'renovate-base.json').read_bytes()
-        api=GitHub('credential','fin-assist/android');writes=[]
+        api=GitHub('credential','plainfin-mobile/android');writes=[]
         def get(path):
             if path.startswith('branches/'):return {'commit':{'sha':'selected-sha'}}
             if path=='contents/renovate-base.json?ref=selected-sha':return {'content':base64.b64encode(baseline).decode()}
