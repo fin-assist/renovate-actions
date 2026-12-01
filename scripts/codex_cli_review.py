@@ -260,21 +260,20 @@ def selected_profiles(options, result):
 
 def review_materials(revision, catalog, paths):
     materials = {CATALOG_PATH: catalog} if catalog else {}
-    if paths:
-        skills = revision_texts(revision, paths)
-        if skills.keys() != set(paths):
-            raise ValueError("A selected review profile is missing from the requested revision.")
-        catalog_references = skill_references(CATALOG_PATH, catalog)
-        references = list(dict.fromkeys(catalog_references + [
-            ref for path, body in skills.items() for ref in skill_references(path, body)
-        ]))
-        if len(references) > MAX_PROFILE_PATHS:
-            raise ValueError(f"Review requires more than {MAX_PROFILE_PATHS} reference files.")
-        documents = revision_texts(revision, references) if references else {}
-        if documents.keys() != set(references):
-            raise ValueError("A referenced review document is missing from the requested revision.")
-        materials.update(skills)
-        materials.update(documents)
+    skills = revision_texts(revision, paths) if paths else {}
+    if skills.keys() != set(paths):
+        raise ValueError("A selected review profile is missing from the requested revision.")
+    catalog_references = skill_references(CATALOG_PATH, catalog)
+    references = list(dict.fromkeys(catalog_references + [
+        ref for path, body in skills.items() for ref in skill_references(path, body)
+    ]))
+    if len(references) > MAX_PROFILE_PATHS:
+        raise ValueError(f"Review requires more than {MAX_PROFILE_PATHS} reference files.")
+    documents = revision_texts(revision, references) if references else {}
+    if documents.keys() != set(references):
+        raise ValueError("A referenced review document is missing from the requested revision.")
+    materials.update(skills)
+    materials.update(documents)
     if sum(len(text.encode("utf-8")) for text in materials.values()) > MAX_MATERIAL_BYTES:
         raise ValueError("The selected review materials exceed the total size limit.")
     return materials

@@ -312,6 +312,18 @@ class TestReviewMaterials(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceed the total size limit"):
             review_materials(sha, "Catalog", [profile])
 
+    @patch("codex_cli_review.revision_texts")
+    def test_reads_shared_catalog_policy_with_no_selected_profile(self, read):
+        sha = "b" * 40
+        policy = f"{CATALOG}/vendor/qa-project-context/references/plainfin-policy.md"
+        catalog = "[Shared policy](vendor/qa-project-context/references/plainfin-policy.md)"
+        read.return_value = {policy: "Policy"}
+        self.assertEqual(review_materials(sha, catalog, []), {CATALOG_PATH: catalog, policy: "Policy"})
+        read.assert_called_once_with(sha, [policy])
+        read.return_value = {}
+        with self.assertRaisesRegex(ValueError, "referenced review document is missing"):
+            review_materials(sha, catalog, [])
+
     def test_rejects_missing_or_incomplete_patch_with_text_changes(self):
         self.assertIn("+new", review_diff([{"filename": "config",
                                            "patch": "@@ -1 +1 @@\n-old\n+new",
