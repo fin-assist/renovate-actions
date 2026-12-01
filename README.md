@@ -8,3 +8,7 @@ This repository supplies the shared Renovate policy controller and regression su
 Pin both Actions, the test inputs and the consumer source manifest to the same full commit SHA. The consumer owns its required checks, activation flag, policy data and runtime lock. Test jobs must run without a mutation credential.
 
 For local checks, run the policy and runtime modes of `common/renovate/test.py` against a consumer checkout pinned to this source revision. The runtime mode expects the consumer's locked Renovate installation.
+
+## Ревью через Codex CLI
+
+Вызов и проверка команды `@openai-review` описаны в [руководстве по локальному ревью](docs/codex-cli-review.md).

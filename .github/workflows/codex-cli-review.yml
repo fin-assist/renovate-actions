@@ -1,0 +1,83 @@
+name: Codex CLI review
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  # Unrelated comments must not cancel an in-progress review.
+  group: >-
+    ${{
+        github.repository_id == '1455499666' &&
+        github.ref == 'refs/heads/main' &&
+        github.ref_protected &&
+        github.actor_id == '10077243' &&
+        github.triggering_actor == 'avtomon' &&
+        github.event.issue.pull_request &&
+        (github.event.comment.body == '@openai-review' ||
+         startsWith(github.event.comment.body, '@openai-review ') ||
+         startsWith(github.event.comment.body, fromJSON('"@openai-review\t"')) ||
+         startsWith(github.event.comment.body, fromJSON('"@openai-review\r"')) ||
+         startsWith(github.event.comment.body, fromJSON('"@openai-review\n"'))) &&
+        format('codex-cli-review-{0}', github.event.issue.number) ||
+        format('codex-cli-review-skipped-{0}', github.run_id)
+    }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: >-
+      github.repository_id == '1455499666' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.actor_id == '10077243' &&
+      github.triggering_actor == 'avtomon' &&
+      github.event.issue.pull_request &&
+      (github.event.comment.body == '@openai-review' ||
+       startsWith(github.event.comment.body, '@openai-review ') ||
+       startsWith(github.event.comment.body, fromJSON('"@openai-review\t"')) ||
+       startsWith(github.event.comment.body, fromJSON('"@openai-review\r"')) ||
+       startsWith(github.event.comment.body, fromJSON('"@openai-review\n"')))
+    runs-on:
+      group: bank-bff-codex-cli-pilot
+      labels: macOS
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      review: ${{ steps.result.outputs.review }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Review diff with GPT-6.2 Astra via ChatGPT
+        id: result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/codex_cli_review.py review "${RUNNER_TEMP}/codex-review.json"
+          printf 'review=%s\n' "$(cat "${RUNNER_TEMP}/codex-review.json")" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Publish validated inline review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_JSON: ${{ needs.review.outputs.review }}
+        run: |
+          printf '%s' "$REVIEW_JSON" > "${RUNNER_TEMP}/codex-review.json"
+          python3 scripts/codex_cli_review.py publish "${RUNNER_TEMP}/codex-review.json"
