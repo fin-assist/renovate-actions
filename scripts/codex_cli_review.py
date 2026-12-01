@@ -25,7 +25,9 @@ COMMENT_EDIT_QUERY = "query($id:ID!){node(id:$id){... on IssueComment {body last
 MODEL = "gpt-6.2-astra"
 CATALOG = "docs/review-skills"
 RULES_PATH = "AGENTS.md"
-MAX_MATERIAL_BYTES = 48_000
+MAX_MATERIAL_BYTES = 240_000
+MAX_BLOB_BYTES = 256_000
+MAX_PROFILE_PATHS = 28
 MAX_DIFF_LENGTH = 80_000
 MAX_FINDINGS = 12
 MAX_TITLE_LENGTH = 250
@@ -207,7 +209,7 @@ def selected_material_paths(files):
             or any(re.search(r"\b(select[^\n]{1,250}\bfrom|create\s+(?:unique\s+)?index|alter\s+table)\b",
                              file.get("patch", ""), re.IGNORECASE) for file in files)):
         add("postgres-query-tuning/SKILL.md", "postgres-indexing/SKILL.md",
-            "postgres-database-migration/SKILL.md")
+            "postgres-database-migration/SKILL.md", "database-transactions/SKILL.md", "database-testing/SKILL.md")
     if any(name.endswith((".tf", ".tfvars", ".tftest.hcl")) for name in filenames):
         add("terraform-validator/SKILL.md")
     if any(name.endswith(".tftest.hcl") for name in filenames):
@@ -230,7 +232,10 @@ def selected_material_paths(files):
             changed.extend((name.split("/references/", 1)[0] + "/SKILL.md", name))
     if not paths and not changed:
         add("code-review-and-quality/SKILL.md")
-    return list(dict.fromkeys(changed + paths))[:16]
+    selected = list(dict.fromkeys(changed + paths))
+    if len(selected) > MAX_PROFILE_PATHS:
+        raise ValueError(f"Review requires more than {MAX_PROFILE_PATHS} profile files.")
+    return selected
 
 
 def revision_texts(revision, paths):
@@ -251,29 +256,33 @@ def revision_texts(revision, paths):
     texts = {}
     for index, path in enumerate(paths):
         blob = blobs[f"file{index}"]
-        if blob and blob["byteSize"] <= MAX_MATERIAL_BYTES and blob["text"] is not None:
-            texts[path] = blob["text"]
+        if blob is None:
+            continue
+        if blob["byteSize"] > MAX_BLOB_BYTES or blob["text"] is None:
+            raise ValueError(f"Review material cannot be read within the file size limit: {path}")
+        texts[path] = blob["text"]
     return texts
 
 
 def review_materials(pull, files):
     paths = [f"{CATALOG}/README.md", *selected_material_paths(files)]
     base = revision_texts(pull["base"]["sha"], [RULES_PATH, *paths])
-    profile_revision = pull["head"]["sha"]
-    if repository() == "fin-assist/go-bff-template":
-        # The template requires the base revision's catalog and profiles.
-        profile_revision = pull["base"]["sha"]
-    current = base if profile_revision == pull["base"]["sha"] else revision_texts(profile_revision, paths)
-    budget = MAX_MATERIAL_BYTES
-    materials = {}
-    for path in paths:
-        text = current.get(path)
-        if text is not None:
-            size = len(text.encode("utf-8"))
-            if size <= budget:
-                materials[path] = text
-                budget -= size
-    return review_rules(base.get(RULES_PATH, "")), materials
+    rules = review_rules(base.get(RULES_PATH, ""))
+    if not rules:
+        raise ValueError("The PR base has no readable Code Review Rules in AGENTS.md.")
+
+    policy = os.environ.get("CODEX_REVIEW_PROFILE_REVISION", "head")
+    if policy == "base":
+        current = base
+    elif policy == "head":
+        current = revision_texts(pull["head"]["sha"], paths)
+    else:
+        raise ValueError("Unknown review profile revision policy.")
+
+    materials = {path: current[path] for path in paths if path in current}
+    if sum(len(text.encode("utf-8")) for text in materials.values()) > MAX_MATERIAL_BYTES:
+        raise ValueError("The selected review materials exceed the total size limit.")
+    return rules, materials
 
 
 def source_prompt(files, focus="", rules="", profiles=None):

@@ -18,7 +18,7 @@ except ImportError:
     yaml = None
 
 from codex_cli_review import (
-    CATALOG, COMMAND_WHITESPACE, MODEL, OWNER_ID, OWNER_LOGIN, REVIEW_COMMAND,
+    CATALOG, COMMAND_WHITESPACE, MAX_MATERIAL_BYTES, MODEL, OWNER_ID, OWNER_LOGIN, REVIEW_COMMAND,
     added_lines, command_focus, comment_text, github, inline_comments, publish, requested_pr, review,
     review_materials, review_rules, revision_texts, same_revision, selected_material_paths, source_prompt,
     unedited_command, workflow_event,
@@ -252,7 +252,8 @@ class TestReviewMaterials(unittest.TestCase):
         skill = f"{CATALOG}/vendor/local/SKILL.md"
         expected = (
             "engineering-skills-for-go/review-go-engineering-change",
-            "cicd-security", "postgres-query-tuning", "postgres-indexing", "terraform-test", "local",
+            "cicd-security", "postgres-query-tuning", "postgres-indexing", "database-transactions",
+            "database-testing", "terraform-test", "local",
         )
         paths = selected_material_paths([sql, infra, workflow, {"filename": skill}])
         for name in expected:
@@ -260,24 +261,48 @@ class TestReviewMaterials(unittest.TestCase):
         self.assertNotIn(f"{CATALOG}/vendor/kubernetes-skill/SKILL.md", paths)
 
     @patch("codex_cli_review.revision_texts")
-    def test_uses_base_rules_and_repository_specific_profile_revision(self, read):
+    def test_uses_base_rules_and_configured_profile_revision(self, read):
         base, head = "a" * 40, "b" * 40
         catalog = f"{CATALOG}/README.md"
         pull = {"base": {"sha": base}, "head": {"sha": head}}
         base_files = {"AGENTS.md": "## Code Review Rules\nBase policy", catalog: "Base catalog"}
         head_files = {catalog: "Head catalog"}
-        for repository, wanted in ((REPOSITORY, "Head catalog"), ("fin-assist/go-bff-template", "Base catalog")):
-            with self.subTest(repository=repository), patch.dict("os.environ", {"GITHUB_REPOSITORY": repository}):
+        for policy, wanted in (("head", "Head catalog"), ("base", "Base catalog")):
+            with self.subTest(policy=policy), patch.dict("os.environ", {"CODEX_REVIEW_PROFILE_REVISION": policy}):
                 read.reset_mock()
                 read.side_effect = [base_files, head_files]
                 rules, materials = review_materials(pull, [{"filename": "test.go"}])
                 self.assertIn("Base policy", rules)
                 self.assertEqual(materials[catalog], wanted)
                 self.assertEqual(read.call_args_list[0].args[0], base)
-                if repository == REPOSITORY:
+                if policy == "head":
                     self.assertEqual(read.call_args_list[1].args[0], head)
                 else:
                     read.assert_called_once()
+
+    @patch.dict("os.environ", {"CODEX_REVIEW_PROFILE_REVISION": "head"})
+    @patch("codex_cli_review.revision_texts")
+    def test_mixed_domains_keep_full_profiles_and_large_base_rules(self, read):
+        pull = {"base": {"sha": "a" * 40}, "head": {"sha": "b" * 40}}
+        files = [{"filename": ".github/workflows/test.yml"},
+                 {"filename": "queries.go", "patch": "+SELECT amount FROM transactions"}]
+        catalog = f"{CATALOG}/README.md"
+        profiles = {path: "x" * 18_000 for path in selected_material_paths(files)}
+        profiles[catalog] = "c" * 16_000
+        # The base instructions exceed the former 48 KB combined budget.
+        read.side_effect = [{"AGENTS.md": "# Intro\n" + "i" * 53_000 + "\n## Code Review Rules\nRequired"}, profiles]
+        rules, result = review_materials(pull, files)
+        self.assertIn("Required", rules)
+        self.assertEqual(result, profiles)
+
+        read.side_effect = [{"AGENTS.md": "## Code Review Rules\nRequired"},
+                            profiles | {catalog: "c" * MAX_MATERIAL_BYTES}]
+        with self.assertRaisesRegex(ValueError, "exceed the total size limit"):
+            review_materials(pull, files)
+
+        read.side_effect = [{"AGENTS.md": "# Unrelated"}]
+        with self.assertRaisesRegex(ValueError, "no readable Code Review Rules"):
+            review_materials(pull, files)
 
     @patch.dict("os.environ", {"GITHUB_REPOSITORY": REPOSITORY})
     @patch("codex_cli_review.subprocess.run")
@@ -286,12 +311,12 @@ class TestReviewMaterials(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess([], 0, json.dumps({
             "data": {"repository": {
                 "file0": {"byteSize": 10, "text": "review text"},
-                "file1": {"byteSize": 100_000, "text": "large"},
+                "file1": {"byteSize": 60_000, "text": "large rule file"},
                 "file2": None,
             }},
         }))
         self.assertEqual(revision_texts(sha, ["AGENTS.md", "large.md", "missing.md"]),
-                         {"AGENTS.md": "review text"})
+                         {"AGENTS.md": "review text", "large.md": "large rule file"})
         self.assertIn(f'{sha}:AGENTS.md', run.call_args.args[0][4])
         self.assertEqual(run.call_args.args[0][-2:], ["-f", "name=example"])
         with self.assertRaisesRegex(ValueError, "Invalid review materials SHA"):
