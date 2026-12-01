@@ -275,7 +275,7 @@ class TestReviewMaterials(unittest.TestCase):
                     {"AGENTS.md": rules, "docs/releasing.md": "Compatibility rule"},
                     {CATALOG_PATH: "Approved catalog"},
                 ]
-                prepared, catalog, sha = review_context(pull, [{"filename": "go.mod"}])
+                prepared, catalog, sha = review_context(pull)
                 self.assertTrue(prepared.startswith(rules))
                 self.assertIn("Required invariant", prepared)
                 self.assertIn("Compatibility rule", prepared)
@@ -285,17 +285,26 @@ class TestReviewMaterials(unittest.TestCase):
                 ])
         read.side_effect = [{"AGENTS.md": "## Security\nUnrelated"}]
         with self.assertRaisesRegex(ValueError, "no readable Code Review Rules"):
-            review_context(pull, [])
+            review_context(pull)
 
     @patch("codex_cli_review.revision_texts")
     def test_reads_complete_selected_profiles_and_references_at_the_same_sha(self, read):
         sha = "b" * 40
         profile = f"{CATALOG}/vendor/cicd-security/SKILL.md"
         reference = f"{CATALOG}/vendor/cicd-security/references/checks.md"
-        read.side_effect = [{profile: "Use references/checks.md"}, {reference: "Rule"}]
-        self.assertEqual(review_materials(sha, "Catalog", [profile]),
-                         {CATALOG_PATH: "Catalog", profile: "Use references/checks.md", reference: "Rule"})
-        self.assertEqual(read.call_args_list, [call(sha, [profile]), call(sha, [reference])])
+        catalog_reference = f"{CATALOG}/vendor/cicd-security/references/verification.md"
+        shared_policy = f"{CATALOG}/vendor/qa-project-context/references/plainfin-policy.md"
+        catalog = ("[Extra verification](vendor/cicd-security/references/verification.md) "
+                   "[Shared policy](vendor/qa-project-context/references/plainfin-policy.md)")
+        read.side_effect = [{profile: "Use references/checks.md"},
+                            {reference: "Rule", catalog_reference: "Crosscheck", shared_policy: "Policy"}]
+        self.assertEqual(review_materials(sha, catalog, [profile]), {
+            CATALOG_PATH: catalog, profile: "Use references/checks.md",
+            reference: "Rule", catalog_reference: "Crosscheck", shared_policy: "Policy",
+        })
+        self.assertEqual(read.call_args_list, [
+            call(sha, [profile]), call(sha, [catalog_reference, shared_policy, reference]),
+        ])
         read.side_effect = [{}]
         with self.assertRaisesRegex(ValueError, "profile is missing"):
             review_materials(sha, "Catalog", [profile])

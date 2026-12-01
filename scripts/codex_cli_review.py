@@ -234,12 +234,9 @@ def revision_texts(revision, paths):
     return texts
 
 
-def review_context(pull, files):
-    base_paths = [RULES_PATH]
-    if any(file["filename"].endswith((".mod", ".sum")) for file in files):
-        base_paths.append(RELEASE_RULES_PATH)
+def review_context(pull):
     base_sha = pull["base"]["sha"]
-    base = revision_texts(base_sha, base_paths)
+    base = revision_texts(base_sha, [RULES_PATH, RELEASE_RULES_PATH])
     rules = base.get(RULES_PATH, "")
     if not re.search(r"^## Code Review Rules[ \t]*$", rules, re.MULTILINE):
         raise ValueError("The PR base has no readable Code Review Rules in AGENTS.md.")
@@ -267,9 +264,10 @@ def review_materials(revision, catalog, paths):
         skills = revision_texts(revision, paths)
         if skills.keys() != set(paths):
             raise ValueError("A selected review profile is missing from the requested revision.")
-        references = list(dict.fromkeys(
+        catalog_references = skill_references(CATALOG_PATH, catalog)
+        references = list(dict.fromkeys(catalog_references + [
             ref for path, body in skills.items() for ref in skill_references(path, body)
-        ))
+        ]))
         if len(references) > MAX_PROFILE_PATHS:
             raise ValueError(f"Review requires more than {MAX_PROFILE_PATHS} reference files.")
         documents = revision_texts(revision, references) if references else {}
@@ -377,7 +375,7 @@ def review(pull, output, focus=""):
     if pull.get("changed_files", len(files)) != len(files):
         raise ValueError("GitHub did not provide the complete PR file list.")
     diff = review_diff(files)
-    rules, catalog, revision = review_context(pull, files)
+    rules, catalog, revision = review_context(pull)
     options = profile_options(catalog)
     with tempfile.TemporaryDirectory(prefix="codex-cli-review-") as directory:
         work = Path(directory)
