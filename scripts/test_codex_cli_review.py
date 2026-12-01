@@ -18,10 +18,11 @@ except ImportError:
     yaml = None
 
 from codex_cli_review import (
-    CATALOG, COMMAND_WHITESPACE, MAX_MATERIAL_BYTES, MODEL, OWNER_ID, OWNER_LOGIN, REVIEW_COMMAND,
-    added_lines, command_focus, comment_text, github, inline_comments, publish, requested_pr, review,
-    review_materials, review_rules, revision_texts, same_revision, selected_material_paths, source_prompt,
-    unedited_command, workflow_event,
+    CATALOG, CATALOG_PATH, COMMAND_WHITESPACE, MAX_MATERIAL_BYTES, MODEL, OWNER_ID, OWNER_LOGIN,
+    PROFILE_SCHEMA, REVIEW_COMMAND, SCHEMA, added_lines, command_focus, comment_text, github,
+    inline_comments, profile_options, publish, requested_pr, review, review_context, review_diff,
+    review_materials, revision_texts, same_revision, selected_profiles, skill_references,
+    source_prompt, unedited_command, workflow_event,
 )
 
 
@@ -235,74 +236,83 @@ class TestCommentRequests(unittest.TestCase):
 
 
 class TestReviewMaterials(unittest.TestCase):
-    def test_selects_repository_rules_and_required_top_level_sections(self):
-        rules = review_rules(
-            "# Repository\nIntro\n## Security\nSecurity checks\n"
-            "## Code Review Rules\n### Compatibility\nCompatibility checks\n"
-            "## Unrelated\nOther info\n"
+    def test_only_canonical_linked_catalog_profiles_can_be_selected(self):
+        catalog = (
+            "[Workflow](vendor/cicd-security/SKILL.md) "
+            "[QA](vendor/ai-qa-review/SKILL.md) "
+            "[External](https://example.invalid/vendor/other/SKILL.md) "
+            "[Outside](vendor/../outside/SKILL.md)"
         )
-        self.assertIn("Security checks", rules)
-        self.assertIn("Compatibility checks", rules)
-        self.assertNotIn("Other info", rules)
+        expected = [f"{CATALOG}/vendor/{name}/SKILL.md" for name in ("cicd-security", "ai-qa-review")]
+        self.assertEqual(profile_options(catalog), expected)
+        self.assertEqual(selected_profiles(expected, {"paths": expected[::-1]}), expected[::-1])
+        with self.assertRaisesRegex(ValueError, "outside the allowed review catalog"):
+            selected_profiles(expected, {"paths": ["private-notes.md"]})
 
-    def test_selects_profiles_for_diff_domains_and_changed_skills(self):
-        sql = {"filename": "internal/repo/query.go", "patch": "+SELECT amount FROM transactions"}
-        infra = {"filename": "terraform/retention.tftest.hcl"}
-        workflow = {"filename": ".github/workflows/test.yml"}
-        skill = f"{CATALOG}/vendor/local/SKILL.md"
-        expected = (
-            "engineering-skills-for-go/review-go-engineering-change",
-            "cicd-security", "postgres-query-tuning", "postgres-indexing", "database-transactions",
-            "database-testing", "terraform-test", "local",
+    def test_loads_relative_markdown_references_inside_the_vendor_catalog(self):
+        path = f"{CATALOG}/vendor/ai-qa-review/SKILL.md"
+        text = (
+            "Read [policy](../qa-project-context/references/plainfin-policy.md). "
+            "Then read `references/smell-examples.md` and "
+            "[an external link](https://example.invalid/references/external.md) "
+            "or ../../../references/outside.md."
         )
-        paths = selected_material_paths([sql, infra, workflow, {"filename": skill}])
-        for name in expected:
-            self.assertIn(f"{CATALOG}/vendor/{name}/SKILL.md", paths)
-        self.assertNotIn(f"{CATALOG}/vendor/kubernetes-skill/SKILL.md", paths)
+        self.assertEqual(skill_references(path, text), [
+            f"{CATALOG}/vendor/qa-project-context/references/plainfin-policy.md",
+            f"{CATALOG}/vendor/ai-qa-review/references/smell-examples.md",
+        ])
 
     @patch("codex_cli_review.revision_texts")
-    def test_uses_base_rules_and_configured_profile_revision(self, read):
+    def test_reads_full_base_rules_and_catalog_at_the_configured_revision(self, read):
         base, head = "a" * 40, "b" * 40
-        catalog = f"{CATALOG}/README.md"
         pull = {"base": {"sha": base}, "head": {"sha": head}}
-        base_files = {"AGENTS.md": "## Code Review Rules\nBase policy", catalog: "Base catalog"}
-        head_files = {catalog: "Head catalog"}
-        for policy, wanted in (("head", "Head catalog"), ("base", "Base catalog")):
+        rules = ("# Intro\n" + "i" * 53_000 + "\n## Writing code\nRequired invariant"
+                 "\n## Code Review Rules\nRequired pass")
+        for policy, revision in (("head", head), ("base", base)):
             with self.subTest(policy=policy), patch.dict("os.environ", {"CODEX_REVIEW_PROFILE_REVISION": policy}):
                 read.reset_mock()
-                read.side_effect = [base_files, head_files]
-                rules, materials = review_materials(pull, [{"filename": "test.go"}])
-                self.assertIn("Base policy", rules)
-                self.assertEqual(materials[catalog], wanted)
-                self.assertEqual(read.call_args_list[0].args[0], base)
-                if policy == "head":
-                    self.assertEqual(read.call_args_list[1].args[0], head)
-                else:
-                    read.assert_called_once()
-
-    @patch.dict("os.environ", {"CODEX_REVIEW_PROFILE_REVISION": "head"})
-    @patch("codex_cli_review.revision_texts")
-    def test_mixed_domains_keep_full_profiles_and_large_base_rules(self, read):
-        pull = {"base": {"sha": "a" * 40}, "head": {"sha": "b" * 40}}
-        files = [{"filename": ".github/workflows/test.yml"},
-                 {"filename": "queries.go", "patch": "+SELECT amount FROM transactions"}]
-        catalog = f"{CATALOG}/README.md"
-        profiles = {path: "x" * 18_000 for path in selected_material_paths(files)}
-        profiles[catalog] = "c" * 16_000
-        # The base instructions exceed the former 48 KB combined budget.
-        read.side_effect = [{"AGENTS.md": "# Intro\n" + "i" * 53_000 + "\n## Code Review Rules\nRequired"}, profiles]
-        rules, result = review_materials(pull, files)
-        self.assertIn("Required", rules)
-        self.assertEqual(result, profiles)
-
-        read.side_effect = [{"AGENTS.md": "## Code Review Rules\nRequired"},
-                            profiles | {catalog: "c" * MAX_MATERIAL_BYTES}]
-        with self.assertRaisesRegex(ValueError, "exceed the total size limit"):
-            review_materials(pull, files)
-
-        read.side_effect = [{"AGENTS.md": "# Unrelated"}]
+                read.side_effect = [
+                    {"AGENTS.md": rules, "docs/releasing.md": "Compatibility rule"},
+                    {CATALOG_PATH: "Approved catalog"},
+                ]
+                prepared, catalog, sha = review_context(pull, [{"filename": "go.mod"}])
+                self.assertTrue(prepared.startswith(rules))
+                self.assertIn("Required invariant", prepared)
+                self.assertIn("Compatibility rule", prepared)
+                self.assertEqual((catalog, sha), ("Approved catalog", revision))
+                self.assertEqual(read.call_args_list, [
+                    call(base, ["AGENTS.md", "docs/releasing.md"]), call(revision, [CATALOG_PATH]),
+                ])
+        read.side_effect = [{"AGENTS.md": "## Security\nUnrelated"}]
         with self.assertRaisesRegex(ValueError, "no readable Code Review Rules"):
-            review_materials(pull, files)
+            review_context(pull, [])
+
+    @patch("codex_cli_review.revision_texts")
+    def test_reads_complete_selected_profiles_and_references_at_the_same_sha(self, read):
+        sha = "b" * 40
+        profile = f"{CATALOG}/vendor/cicd-security/SKILL.md"
+        reference = f"{CATALOG}/vendor/cicd-security/references/checks.md"
+        read.side_effect = [{profile: "Use references/checks.md"}, {reference: "Rule"}]
+        self.assertEqual(review_materials(sha, "Catalog", [profile]),
+                         {CATALOG_PATH: "Catalog", profile: "Use references/checks.md", reference: "Rule"})
+        self.assertEqual(read.call_args_list, [call(sha, [profile]), call(sha, [reference])])
+        read.side_effect = [{}]
+        with self.assertRaisesRegex(ValueError, "profile is missing"):
+            review_materials(sha, "Catalog", [profile])
+        read.side_effect = [{profile: "x" * MAX_MATERIAL_BYTES}]
+        with self.assertRaisesRegex(ValueError, "exceed the total size limit"):
+            review_materials(sha, "Catalog", [profile])
+
+    def test_rejects_missing_or_incomplete_patch_with_text_changes(self):
+        self.assertIn("+new", review_diff([{"filename": "config",
+                                           "patch": "@@ -1 +1 @@\n-old\n+new",
+                                           "additions": 1, "deletions": 1}]))
+        for file in (
+            {"filename": "missing", "additions": 1, "deletions": 0},
+            {"filename": "incomplete", "patch": "@@ -1 +1 @@\n-old\n+new", "additions": 2, "deletions": 1},
+        ):
+            with self.subTest(file=file["filename"]), self.assertRaisesRegex(ValueError, "complete patch"):
+                review_diff([file])
 
     @patch.dict("os.environ", {"GITHUB_REPOSITORY": REPOSITORY})
     @patch("codex_cli_review.subprocess.run")
@@ -334,7 +344,9 @@ class TestReview(unittest.TestCase):
         self.files = [{"filename": "review.go", "patch": "@@ -0,0 +1 @@\n+return true"}]
         self.result = {"summary": "Findings.", "findings": []}
         self.login = subprocess.CompletedProcess([], 0, "Logged in using ChatGPT", "")
-        self.enterContext(patch("codex_cli_review.review_materials", return_value=("Base rule", {})))
+        self.context = self.enterContext(patch(
+            "codex_cli_review.review_context", return_value=("Base rule", "", "a" * 40)
+        ))
 
     def complete_cli(self, command, **kwargs):
         if command[-2:] == ["login", "status"]:
@@ -389,6 +401,30 @@ class TestReview(unittest.TestCase):
             "head": self.pull["head"]["sha"], "base": self.pull["base"]["sha"],
             "number": 417, "model": MODEL, "review": self.result,
         })
+
+    @patch("codex_cli_review.review_materials")
+    @patch("codex_cli_review.run_model")
+    @patch("codex_cli_review.github")
+    @patch("codex_cli_review.subprocess.run")
+    def test_selection_and_review_use_distinct_inputs_and_output_schemas(self, run, get, model, materials):
+        profile = f"{CATALOG}/vendor/ai-qa-review/SKILL.md"
+        catalog = "[QA](vendor/ai-qa-review/SKILL.md)"
+        self.context.return_value = ("Full base rules", catalog, self.pull["head"]["sha"])
+        get.side_effect = [self.files, self.pull]
+        run.return_value = self.login
+        model.side_effect = [{"paths": [profile]}, self.result]
+        materials.return_value = {profile: "QA guidance"}
+        review(self.pull, self.output, "owner focus")
+        select, inspect = model.call_args_list
+        self.assertEqual(select.args[3], PROFILE_SCHEMA)
+        self.assertIn(profile, select.args[4])
+        self.assertIn("+return true", select.args[4])
+        self.assertEqual(inspect.args[3], SCHEMA)
+        self.assertIn("QA guidance", inspect.args[4])
+        self.assertIn("Full base rules", inspect.args[4])
+        self.assertIn("owner focus", inspect.args[4])
+        materials.assert_called_once_with(self.pull["head"]["sha"], catalog, [profile])
+        self.assertEqual(json.loads(self.output.read_text())["review"], self.result)
 
     @patch("codex_cli_review.github")
     @patch("codex_cli_review.subprocess.run")
