@@ -1,0 +1,197 @@
+name: ZCode review
+
+# Reviews a pull request with ZCode on the owner's self-hosted macOS runner (FIN-645): a comment that starts with
+# "@zcode" on a pull request of the one who wrote the comment, or of the owner or a member of the organization. The
+# model is asked only to read (`Read` and `Bash`); nothing enforces that, see the docstring of
+# scripts/zcode_review.py. Both jobs take the scripts from the commit this workflow runs from, never from the pull
+# request. The job on the runner holds a read-only token: it hands its result over as job outputs, and only the
+# second job, on a GitHub-hosted runner, may write to the pull request.
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  # A comment that does not summon the review gets a group of its own: it neither cancels a review in progress nor
+  # takes the place of a queued one. A new request for the same pull request replaces the review in progress.
+  group: >-
+    ${{
+        github.ref == 'refs/heads/main' &&
+        github.ref_protected &&
+        github.event.issue.pull_request != null &&
+        (github.event.comment.body == '@zcode' ||
+         startsWith(github.event.comment.body, '@zcode ') ||
+         startsWith(github.event.comment.body, fromJSON('"@zcode\t"')) ||
+         startsWith(github.event.comment.body, fromJSON('"@zcode\r"')) ||
+         startsWith(github.event.comment.body, fromJSON('"@zcode\n"'))) &&
+        (github.event.comment.author_association == 'OWNER' ||
+         github.event.comment.author_association == 'MEMBER') &&
+        format('zcode-review-{0}', github.event.issue.number) ||
+        format('zcode-review-skipped-{0}', github.run_id)
+    }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # The job runs on the owner's machine, so a comment by anyone must not start it: only the owner and the
+    # members of the organization summon the review, and only on a pull request. The workflow is taken from the
+    # protected default branch. The text of the comment reaches the steps through `env:`.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.event.issue.pull_request != null &&
+      (github.event.comment.body == '@zcode' ||
+       startsWith(github.event.comment.body, '@zcode ') ||
+       startsWith(github.event.comment.body, fromJSON('"@zcode\t"')) ||
+       startsWith(github.event.comment.body, fromJSON('"@zcode\r"')) ||
+       startsWith(github.event.comment.body, fromJSON('"@zcode\n"'))) &&
+      (github.event.comment.author_association == 'OWNER' ||
+       github.event.comment.author_association == 'MEMBER')
+    runs-on:
+      group: zcode-review
+      labels: [self-hosted, macOS]
+    timeout-minutes: 45
+    # The job runs on the owner's machine, where the model runs as that user: it may read the pull request and
+    # nothing more. What it produces is posted by the second job.
+    permissions:
+      contents: read
+      pull-requests: read  # to read the pull request for the model; never to write
+    outputs:
+      review: ${{ steps.result.outputs.review }}
+      failure: ${{ steps.result.outputs.failure }}
+    env:
+      PR_NUMBER: ${{ github.event.issue.number }}
+      FOCUS: ${{ github.event.comment.body }}
+      # Who asked for the review, as GitHub computed it for the event: the token of the job does not see a private
+      # membership in the organization and reports such a member as CONTRIBUTOR.
+      COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+      COMMENT_ASSOCIATION: ${{ github.event.comment.author_association }}
+      PR_DIR: ${{ github.workspace }}/pr
+      TOOLS_DIR: ${{ github.workspace }}/tools
+    steps:
+      # `runner.temp` is not available in the environment of the whole job, so the work directory is set here.
+      - name: Add Homebrew binaries to PATH and set the work directory
+        run: |
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+          echo "WORK_DIR=$RUNNER_TEMP/zcode-review" >> "$GITHUB_ENV"
+
+      # The runner is persistent: nothing of the previous job may stay on disk.
+      - name: Remove what the previous job left
+        run: rm -rf "$PR_DIR" "$TOOLS_DIR" "$WORK_DIR"
+
+      - name: Look up the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK_DIR"
+          gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid > "$WORK_DIR/head.json"
+          head_sha=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["headRefOid"])' \
+            "$WORK_DIR/head.json")
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the scripts and the prompt
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: tools
+          sparse-checkout: scripts
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      # Review material only. Nothing in this directory is run, and no credential is stored in it.
+      - name: Check out the head of the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: pr
+          ref: ${{ steps.pr.outputs.head_sha }}
+          persist-credentials: false
+
+      - name: Collect the pull request and render the prompt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 "$TOOLS_DIR/scripts/zcode_review.py" prepare --pr "$PR_NUMBER" \
+            --repository "$GITHUB_REPOSITORY" --checkout "$PR_DIR" --tools "$TOOLS_DIR" --work "$WORK_DIR" \
+            --focus "$FOCUS" --comment-author "$COMMENT_AUTHOR" --comment-association "$COMMENT_ASSOCIATION"
+
+      # No workflow token in this step. The model runs as the user of the runner; the GitHub tokens in its
+      # environment are wrong, which keeps gh from the stored login by accident (see the docstring of the script).
+      - name: Review with ZCode (Read and Bash only)
+        timeout-minutes: 30
+        run: python3 "$TOOLS_DIR/scripts/zcode_review.py" review --work "$WORK_DIR"
+
+      - name: Validate the result
+        run: python3 "$TOOLS_DIR/scripts/zcode_review.py" collect --work "$WORK_DIR"
+
+      # The publishing job gets the review, or the reason there is none, as outputs of this job: the consumer
+      # contract of the service repositories forbids another producer of artifacts in them. Each file is one line
+      # that ends with a newline, so the closing marker stands on a line of its own.
+      - name: Hand the result to the publishing job
+        id: result
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -s "$WORK_DIR/review.json" ]; then
+            { echo 'review<<ZCODE_REVIEW'; cat "$WORK_DIR/review.json"; echo 'ZCODE_REVIEW'; } >> "$GITHUB_OUTPUT"
+          elif [ -s "$WORK_DIR/failure.txt" ]; then
+            { echo 'failure<<ZCODE_FAILURE'; cat "$WORK_DIR/failure.txt"; echo 'ZCODE_FAILURE'; } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Remove the checkout and the review material
+        if: always()
+        run: rm -rf "$PR_DIR" "$TOOLS_DIR" "$WORK_DIR"
+
+  publish:
+    # Runs after a failed review as well, to tell the pull request why there is no review. A cancelled run says
+    # nothing: a newer request for the same pull request took its place and reports by itself.
+    needs: review
+    if: >-
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.event.issue.pull_request != null &&
+      (github.event.comment.body == '@zcode' ||
+       startsWith(github.event.comment.body, '@zcode ') ||
+       startsWith(github.event.comment.body, fromJSON('"@zcode\t"')) ||
+       startsWith(github.event.comment.body, fromJSON('"@zcode\r"')) ||
+       startsWith(github.event.comment.body, fromJSON('"@zcode\n"'))) &&
+      (github.event.comment.author_association == 'OWNER' ||
+       github.event.comment.author_association == 'MEMBER')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job that may write, and it holds nothing but the text to post: it runs on a GitHub-hosted runner.
+    permissions:
+      contents: read
+      pull-requests: write  # to post the review and the comments after it
+    env:
+      PR_NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: tools
+          sparse-checkout: scripts
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      # The result travels as strings of the environment, so it is limited on this side: the first job keeps its
+      # one line under `MAX_HANDOFF_BYTES` and hands over the reason instead when it does not fit.
+      - name: Take over the result of the review job
+        env:
+          REVIEW: ${{ needs.review.outputs.review }}
+          FAILURE: ${{ needs.review.outputs.failure }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/zcode-review"
+          printf '%s' "$REVIEW" > "$RUNNER_TEMP/zcode-review/review.json"
+          printf '%s' "$FAILURE" > "$RUNNER_TEMP/zcode-review/failure.txt"
+
+      - name: Publish the review, or the reason there is none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/scripts/zcode_review.py publish --pr "$PR_NUMBER" --repository "$GITHUB_REPOSITORY" \
+            --work "$RUNNER_TEMP/zcode-review" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
