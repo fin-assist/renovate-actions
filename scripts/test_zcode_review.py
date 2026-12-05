@@ -1196,8 +1196,10 @@ class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if yaml is None:
-            # A skipped check is not a passed one: the workflow has to be read to be checked.
-            raise RuntimeError("PyYAML is required for the workflow tests (requirements-dev.txt)")
+            # A skipped check is not a passed one: the workflow has to be read to be checked. A copy of this file
+            # sits in every repository of fin-assist: go-ci names the dependency in requirements-dev.txt, the
+            # workflows that run the tests directly install the system package.
+            raise RuntimeError("PyYAML is required for the workflow tests (python3-yaml; in go-ci: requirements-dev.txt)")
         source = (ROOT / ".github/workflows/zcode-review.yml").read_text(encoding="utf-8")
         cls.workflow = yaml.load(source, Loader=yaml.BaseLoader)
         cls.jobs = cls.workflow["jobs"]
