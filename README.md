@@ -12,3 +12,7 @@ For local checks, run the policy and runtime modes of `common/renovate/test.py` 
 ## Ревью через Codex CLI
 
 Вызов и проверка команды `@openai-review` описаны в [руководстве по локальному ревью](docs/codex-cli-review.md).
+
+## Ревью через ZCode
+
+Вызов и проверка команды `@zcode` описаны в [руководстве по локальному ревью](docs/zcode-review.md).
