@@ -2,6 +2,9 @@
 
 ## Code Review Rules
 
+Skip style nits and personal naming preferences. Comment on wording in docs
+and code comments only when it misrepresents behavior or makes it ambiguous.
+
 ### Security
 
 Check workflow triggers, tokens, artifact and checkout trust. Preserve the separation between
