@@ -9,10 +9,6 @@ Pin both Actions, the test inputs and the consumer source manifest to the same f
 
 For local checks, run the policy and runtime modes of `common/renovate/test.py` against a consumer checkout pinned to this source revision. The runtime mode expects the consumer's locked Renovate installation.
 
-## Ревью через Codex CLI
+## Ревью
 
-Вызов и проверка команды `@openai-review` описаны в [руководстве по локальному ревью](docs/codex-cli-review.md).
-
-## Ревью через ZCode
-
-Вызов и проверка команды `@zcode` описаны в [руководстве по локальному ревью](docs/zcode-review.md).
+[Правила разработки и ревью](AGENTS.md) · [Карта навыков](docs/review-skills/README.md) · [Подключение и проверка workflow](docs/codex-cli-review.md)
